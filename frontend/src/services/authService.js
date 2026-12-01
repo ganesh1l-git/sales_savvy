@@ -1,4 +1,4 @@
-import api from './api';
+import api, { shouldTryBackendApi } from './api';
 import { supabase, isSupabaseConfigured } from '../config/supabaseClient';
 
 const DEMO_USER_KEY = 'sales_savvy_demo_user';
@@ -34,15 +34,17 @@ export const authService = {
       }
     }
 
-    // 2. Try Backend API
-    try {
-      const response = await api.post('/auth/login', credentials);
-      if (response.data && response.data.role) {
-        localStorage.setItem(DEMO_USER_KEY, JSON.stringify(response.data));
-        return response.data;
+    // 2. Try Backend API (only when reachable)
+    if (shouldTryBackendApi()) {
+      try {
+        const response = await api.post('/auth/login', credentials);
+        if (response.data && response.data.role) {
+          localStorage.setItem(DEMO_USER_KEY, JSON.stringify(response.data));
+          return response.data;
+        }
+      } catch (err) {
+        // Backend unavailable
       }
-    } catch (err) {
-      // Backend unavailable
     }
 
     // 3. Fallback demo authentication for testing on Vercel preview
@@ -84,19 +86,22 @@ export const authService = {
         await supabase.auth.signOut();
       } catch (e) {}
     }
-    try {
-      await api.post('/auth/logout');
-    } catch (e) {}
+    if (shouldTryBackendApi()) {
+      try {
+        await api.post('/auth/logout');
+      } catch (e) {}
+    }
     localStorage.removeItem(DEMO_USER_KEY);
     return { message: 'Logged out successfully' };
   },
 
   getCurrentUser: async () => {
-    // 1. Try Supabase Auth
+    // 1. Check local Supabase session first (zero network call for guests)
     if (isSupabaseConfigured && supabase) {
       try {
-        const { data: { user } } = await supabase.auth.getUser();
-        if (user) {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.user) {
+          const user = session.user;
           return {
             username: user.user_metadata?.username || user.email?.split('@')[0],
             userId: user.id,
@@ -106,19 +111,21 @@ export const authService = {
       } catch (e) {}
     }
 
-    // 2. Try Backend API
-    try {
-      const response = await api.get('/auth/me');
-      if (response.data && response.data.role) {
-        return response.data;
-      }
-    } catch (e) {}
-
-    // 3. Fallback to active session in localStorage
+    // 2. Check cached client session before hitting backend if no explicit API URL is configured
     const saved = localStorage.getItem(DEMO_USER_KEY);
     if (saved) {
       try {
         return JSON.parse(saved);
+      } catch (e) {}
+    }
+
+    // 3. Try Backend API only when reachable and not purely static Supabase mode
+    if (shouldTryBackendApi() && (!isSupabaseConfigured || Boolean(import.meta.env.VITE_API_URL))) {
+      try {
+        const response = await api.get('/auth/me');
+        if (response.data && response.data.role) {
+          return response.data;
+        }
       } catch (e) {}
     }
 
@@ -145,36 +152,40 @@ export const authService = {
       } catch (e) {}
     }
 
-    try {
-      const response = await api.post('/users/register', userData);
-      return response.data;
-    } catch (e) {
-      // Fallback client registration
-      localStorage.setItem('sales_savvy_registered_' + userData.username, JSON.stringify(userData));
-      return { message: 'Registration successful! You can now log in.' };
+    if (shouldTryBackendApi()) {
+      try {
+        const response = await api.post('/users/register', userData);
+        return response.data;
+      } catch (e) {}
     }
+
+    // Fallback client registration
+    localStorage.setItem('sales_savvy_registered_' + userData.username, JSON.stringify(userData));
+    return { message: 'Registration successful! You can now log in.' };
   },
 
   getProfile: async () => {
-    try {
-      const response = await api.get('/users/profile');
-      return response.data;
-    } catch (e) {
-      const current = await authService.getCurrentUser();
-      return {
-        username: current.username,
-        email: current.username + '@salessavvy.com',
-        role: current.role,
-      };
+    if (shouldTryBackendApi()) {
+      try {
+        const response = await api.get('/users/profile');
+        return response.data;
+      } catch (e) {}
     }
+    const current = await authService.getCurrentUser();
+    return {
+      username: current.username,
+      email: current.username + '@salessavvy.com',
+      role: current.role,
+    };
   },
 
   updateProfile: async (profileData) => {
-    try {
-      const response = await api.put('/users/profile', profileData);
-      return response.data;
-    } catch (e) {
-      return { message: 'Profile updated', ...profileData };
+    if (shouldTryBackendApi()) {
+      try {
+        const response = await api.put('/users/profile', profileData);
+        return response.data;
+      } catch (e) {}
     }
+    return { message: 'Profile updated', ...profileData };
   },
 };

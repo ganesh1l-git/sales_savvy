@@ -1,13 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { adminService } from '../../services/adminService';
-import { productService } from '../../services/productService';
+import { productService, clearProductCache, PLACEHOLDER_PRODUCT_IMAGE } from '../../services/productService';
 import { AdminNav } from '../../components/AdminNav';
-import { Package, Plus, Edit3, Trash2, CheckCircle2, AlertCircle, Search, Image as ImageIcon } from 'lucide-react';
+import { Package, Plus, Edit3, Trash2, CheckCircle2, AlertCircle, Search, ChevronLeft, ChevronRight } from 'lucide-react';
+
+const ADMIN_PAGE_SIZE = 25;
 
 export const AdminProductsPage = () => {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [totalElements, setTotalElements] = useState(0);
   const [loading, setLoading] = useState(true);
   const [actionSuccess, setActionSuccess] = useState('');
   const [actionError, setActionError] = useState('');
@@ -25,25 +31,42 @@ export const AdminProductsPage = () => {
     imageUrls: ['']
   });
 
-  const fetchData = async () => {
+  useEffect(() => {
+    if (search === debouncedSearch) return undefined;
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(0);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search, debouncedSearch]);
+
+  useEffect(() => {
+    productService.getCategories().then(setCategories).catch(() => {});
+  }, []);
+
+  const fetchData = useCallback(async () => {
     try {
       setLoading(true);
-      const [prods, cats] = await Promise.all([
-        productService.getAllProducts(),
-        productService.getCategories()
-      ]);
-      setProducts(prods);
-      setCategories(cats);
+      const pageData = await productService.getProductsPage({
+        page,
+        size: ADMIN_PAGE_SIZE,
+        search: debouncedSearch,
+        sortBy: 'newest',
+        includeDescription: true,
+      });
+      setProducts(pageData.content || []);
+      setTotalElements(pageData.totalElements ?? (pageData.content || []).length);
+      setTotalPages(pageData.totalPages || 1);
     } catch (err) {
       setActionError('Failed to load products or categories.');
     } finally {
       setLoading(false);
     }
-  };
+  }, [page, debouncedSearch]);
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [fetchData]);
 
   const handleOpenCreate = () => {
     setEditingId(null);
@@ -123,6 +146,7 @@ export const AdminProductsPage = () => {
         setActionSuccess('Product created successfully!');
       }
       setIsModalOpen(false);
+      clearProductCache();
       fetchData();
     } catch (err) {
       setActionError(err.message || 'Operation failed.');
@@ -134,16 +158,14 @@ export const AdminProductsPage = () => {
     try {
       await adminService.deleteProduct(id);
       setActionSuccess(`Product "${name}" deleted.`);
+      clearProductCache();
       fetchData();
     } catch (err) {
       setActionError(err.message || 'Failed to delete product.');
     }
   };
 
-  const filteredProducts = products.filter((p) =>
-    p.name.toLowerCase().includes(search.toLowerCase()) ||
-    (p.categoryName && p.categoryName.toLowerCase().includes(search.toLowerCase()))
-  );
+  const filteredProducts = products;
 
   return (
     <div style={{ minHeight: '80vh', paddingBottom: '60px' }}>
@@ -216,7 +238,7 @@ export const AdminProductsPage = () => {
                       const pName = p.name || p.productName || `Product #${p.productId}`;
                       const pCatName = p.categoryName || p.category?.categoryName || 'General';
                       const pStock = p.stock !== undefined ? p.stock : (p.stockQuantity !== undefined ? p.stockQuantity : 0);
-                      const pImg = p.imageUrls?.[0] || p.images?.[0]?.imageUrl || p.imageUrl || 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=800&auto=format&fit=crop&q=80';
+                      const pImg = p.imageUrls?.[0] || p.images?.[0]?.imageUrl || p.imageUrl || PLACEHOLDER_PRODUCT_IMAGE;
                       const pImgCount = p.imageUrls?.length || p.images?.length || (p.imageUrl ? 1 : 0);
 
                       return (
@@ -226,6 +248,8 @@ export const AdminProductsPage = () => {
                               <img
                                 src={pImg}
                                 alt={pName}
+                                loading="lazy"
+                                decoding="async"
                                 style={{ width: '48px', height: '48px', borderRadius: 'var(--radius-sm)', objectFit: 'cover' }}
                               />
                               <div>
@@ -286,6 +310,30 @@ export const AdminProductsPage = () => {
             </div>
           )}
         </div>
+
+        {totalPages > 1 && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '20px' }}>
+            <span style={{ fontSize: '0.88rem', color: 'var(--text-muted)' }}>
+              Showing {filteredProducts.length} of {totalElements} products (Page {page + 1} of {totalPages})
+            </span>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                disabled={page === 0}
+                className="btn btn-secondary btn-sm"
+              >
+                <ChevronLeft size={16} /> Previous
+              </button>
+              <button
+                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                disabled={page + 1 >= totalPages}
+                className="btn btn-secondary btn-sm"
+              >
+                Next <ChevronRight size={16} />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Create / Edit Modal */}

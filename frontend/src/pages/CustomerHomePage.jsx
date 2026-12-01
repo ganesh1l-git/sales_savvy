@@ -1,72 +1,116 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { productService } from '../services/productService';
+import { DEFAULT_CATEGORIES } from '../data/defaultCategories';
 import { ProductCard } from '../components/ProductCard';
 import { CategoryHeaderBar } from '../components/CategoryHeaderBar';
-import { Sparkles, ArrowRight, Layers, Tag, ShieldCheck, Zap } from 'lucide-react';
+import { Sparkles, ArrowRight, Layers, ChevronDown } from 'lucide-react';
+
+const HOME_PAGE_SIZE = 24;
 
 export const CustomerHomePage = () => {
-  const [categories, setCategories] = useState([]);
+  const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
   const [products, setProducts] = useState([]);
+  const [totalProducts, setTotalProducts] = useState(0);
+  const [page, setPage] = useState(0);
   const [selectedCategoryName, setSelectedCategoryName] = useState('all');
   const [selectedSubCategory, setSelectedSubCategory] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
 
-  // 1. Initial Load: Fetch Categories
+  // 1. Fetch Categories once (cached in memory & sessionStorage)
   useEffect(() => {
-    const fetchCats = async () => {
-      try {
-        const cats = await productService.getCategories();
-        setCategories(cats);
-      } catch (err) {
+    let active = true;
+    productService.getCategories()
+      .then((cats) => {
+        if (active && Array.isArray(cats) && cats.length > 0) {
+          setCategories(cats);
+        }
+      })
+      .catch((err) => {
         console.error('Error fetching categories:', err);
-      }
+      });
+    return () => {
+      active = false;
     };
-    fetchCats();
   }, []);
 
-  // 2. Fetch Products whenever Category or SubCategory changes
+  // Derive primitive categoryId so updating categories does NOT trigger a duplicate product fetch
+  const selectedCategoryId = useMemo(() => {
+    if (!selectedCategoryName || selectedCategoryName === 'all') return null;
+    const match = categories.find(
+      (c) => c.categoryName.toLowerCase() === selectedCategoryName.toLowerCase()
+    );
+    return match ? match.categoryId : null;
+  }, [selectedCategoryName, categories]);
+
+  // 2. Fetch paginated products whenever primitive filter or page changes
   useEffect(() => {
+    let active = true;
     const fetchProducts = async () => {
       try {
-        setLoading(true);
-        let categoryId = null;
-        if (selectedCategoryName && selectedCategoryName !== 'all') {
-          const match = categories.find(
-            (c) => c.categoryName.toLowerCase() === selectedCategoryName.toLowerCase()
-          );
-          if (match) {
-            categoryId = match.categoryId;
-          }
+        if (page === 0) {
+          setLoading(true);
+        } else {
+          setLoadingMore(true);
         }
+        setError('');
 
-        const prods = await productService.getAllProducts(categoryId, selectedSubCategory, '');
-        setProducts(prods);
+        const pageData = await productService.getProductsPage({
+          page,
+          size: HOME_PAGE_SIZE,
+          categoryId: selectedCategoryId,
+          subCategory: selectedSubCategory,
+          sortBy: 'featured',
+        });
+
+        if (!active) return;
+        const incoming = pageData.content || [];
+        setProducts((prev) => (page === 0 ? incoming : [...prev, ...incoming]));
+        setTotalProducts(pageData.totalElements ?? incoming.length);
       } catch (err) {
-        setError('Failed to load products. Please check backend connection.');
+        if (active) {
+          setError('Failed to load products. Please check your connection.');
+        }
       } finally {
-        setLoading(false);
+        if (active) {
+          setLoading(false);
+          setLoadingMore(false);
+        }
       }
     };
 
     fetchProducts();
-  }, [selectedCategoryName, selectedSubCategory, categories]);
+    return () => {
+      active = false;
+    };
+  }, [selectedCategoryId, selectedSubCategory, page]);
+
+  const handleSelectCategory = (catName) => {
+    setSelectedCategoryName(catName);
+    setSelectedSubCategory(null);
+    setPage(0);
+  };
+
+  const handleSelectSubCategory = (subCat) => {
+    setSelectedSubCategory(subCat);
+    setPage(0);
+  };
+
+  const hasMore = products.length < totalProducts;
 
   return (
     <div style={{ minHeight: '80vh', paddingBottom: '60px' }}>
-      {/* 1. TOP CATEGORY HEADER BAR (Matches 1st, 2nd, and 3rd Images) */}
+      {/* 1. TOP CATEGORY HEADER BAR */}
       <CategoryHeaderBar
         selectedCategory={selectedCategoryName}
-        onSelectCategory={(catName) => {
-          setSelectedCategoryName(catName);
-          setSelectedSubCategory(null);
-        }}
+        onSelectCategory={handleSelectCategory}
         selectedSubCategory={selectedSubCategory}
-        onSelectSubCategory={(subCat) => setSelectedSubCategory(subCat)}
+        onSelectSubCategory={handleSelectSubCategory}
       />
 
-      {/* 2. Hero Banner - Only shown in For You section (Simple & Light Flipkart/Amazon Style) */}
+      {/* 2. Hero Banner - Only shown in For You section */}
       {selectedCategoryName === 'all' && !selectedSubCategory && (
         <div className="container" style={{ marginTop: '16px', marginBottom: '8px' }}>
           <div style={{
@@ -96,7 +140,7 @@ export const CustomerHomePage = () => {
               }}>
                 <Sparkles size={14} color="#ff9f00" /> Big Savings on Authentic SMB Inventory
               </div>
-              
+
               <h1 style={{
                 fontSize: 'clamp(1.5rem, 3vw, 2.2rem)',
                 fontWeight: 800,
@@ -122,14 +166,14 @@ export const CustomerHomePage = () => {
                   Explore Catalog <ArrowRight size={16} />
                 </Link>
                 <button
-                  onClick={() => setSelectedCategoryName('Fashion')}
+                  onClick={() => handleSelectCategory('Fashion')}
                   className="btn btn-secondary"
                   style={{ padding: '8px 16px', fontWeight: 600 }}
                 >
                   Fashion Store
                 </button>
                 <button
-                  onClick={() => setSelectedCategoryName('Electronics')}
+                  onClick={() => handleSelectCategory('Electronics')}
                   className="btn btn-secondary"
                   style={{ padding: '8px 16px', fontWeight: 600 }}
                 >
@@ -138,7 +182,7 @@ export const CustomerHomePage = () => {
               </div>
             </div>
 
-            {/* Quick Feature Badges like Flipkart */}
+            {/* Quick Feature Badges */}
             <div style={{
               display: 'flex',
               flexDirection: 'column',
@@ -180,7 +224,7 @@ export const CustomerHomePage = () => {
               )}
             </h2>
             <p style={{ margin: '4px 0 0', fontSize: '0.88rem', color: 'var(--text-muted)' }}>
-              Showing {products.length} authentic inventory products
+              Showing {products.length}{totalProducts > products.length ? ` of ${totalProducts}` : ''} authentic inventory products
             </p>
           </div>
 
@@ -200,10 +244,7 @@ export const CustomerHomePage = () => {
           <div className="card" style={{ textAlign: 'center', padding: '60px 20px' }}>
             <p style={{ color: 'var(--text-muted)', fontSize: '1.1rem' }}>No products found matching this filter.</p>
             <button
-              onClick={() => {
-                setSelectedCategoryName('all');
-                setSelectedSubCategory(null);
-              }}
+              onClick={() => handleSelectCategory('all')}
               className="btn btn-primary btn-sm"
               style={{ marginTop: '14px' }}
             >
@@ -211,11 +252,35 @@ export const CustomerHomePage = () => {
             </button>
           </div>
         ) : (
-          <div className="grid-cols-4">
-            {products.map((product) => (
-              <ProductCard key={product.productId} product={product} />
-            ))}
-          </div>
+          <>
+            <div className="grid-cols-4">
+              {products.map((product) => (
+                <ProductCard key={product.productId} product={product} />
+              ))}
+            </div>
+
+            {hasMore && (
+              <div style={{ display: 'flex', justifyContent: 'center', gap: '12px', marginTop: '36px' }}>
+                <button
+                  onClick={() => setPage((p) => p + 1)}
+                  disabled={loadingMore}
+                  className="btn btn-secondary btn-lg"
+                  style={{ minWidth: '220px' }}
+                >
+                  {loadingMore ? (
+                    <div className="spinner" style={{ width: '18px', height: '18px' }}></div>
+                  ) : (
+                    <>
+                      Load More Products <ChevronDown size={18} />
+                    </>
+                  )}
+                </button>
+                <Link to="/products" className="btn btn-primary btn-lg">
+                  Browse Full Catalog <ArrowRight size={18} />
+                </Link>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

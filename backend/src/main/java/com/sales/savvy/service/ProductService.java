@@ -73,34 +73,17 @@ public class ProductService {
 
     @Transactional(readOnly = true)
     public List<ProductResponse> getAllProducts(Long categoryId, String subCategory, String search) {
-        List<Product> products = productRepository.findAll();
+        Long cleanCategoryId = (categoryId != null && categoryId > 0) ? categoryId : null;
+        String cleanSub = (subCategory != null && !subCategory.trim().isEmpty()) ? subCategory.trim() : null;
+        String cleanSearch = (search != null && !search.trim().isEmpty()) ? search.trim() : null;
 
-        if (categoryId != null && categoryId > 0) {
-            products = products.stream()
-                    .filter(p -> p.getCategory() != null && p.getCategory().getCategoryId().equals(categoryId))
-                    .collect(Collectors.toList());
-        }
-
-        if (subCategory != null && !subCategory.trim().isEmpty()) {
-            products = products.stream()
-                    .filter(p -> p.getSubCategory() != null && p.getSubCategory().equalsIgnoreCase(subCategory.trim()))
-                    .collect(Collectors.toList());
-        }
-
-        if (search != null && !search.trim().isEmpty()) {
-            String q = search.trim().toLowerCase();
-            products = products.stream()
-                    .filter(p -> (p.getName() != null && p.getName().toLowerCase().contains(q)) ||
-                                 (p.getDescription() != null && p.getDescription().toLowerCase().contains(q)))
-                    .collect(Collectors.toList());
-        }
-
+        List<Product> products = productRepository.findAllFilteredWithRelations(cleanCategoryId, cleanSub, cleanSearch);
         return products.stream().map(ProductResponse::new).collect(Collectors.toList());
     }
 
     @Transactional(readOnly = true)
     public ProductResponse getProductById(Long id) {
-        Product product = productRepository.findById(id)
+        Product product = productRepository.findByIdWithDetails(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Product not found with id: " + id));
         return new ProductResponse(product);
     }

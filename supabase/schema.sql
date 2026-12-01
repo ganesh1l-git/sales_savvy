@@ -2,8 +2,9 @@
 -- SALES SAVVY - SUPABASE DATABASE SCHEMA
 -- =============================================================================
 
--- Enable UUID extension
+-- Enable UUID and trigram search extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "pg_trgm";
 
 -- 1. CATEGORIES TABLE
 CREATE TABLE IF NOT EXISTS categories (
@@ -63,6 +64,28 @@ CREATE TABLE IF NOT EXISTS order_items (
 );
 
 -- =============================================================================
+-- PERFORMANCE INDEXES
+-- =============================================================================
+CREATE INDEX IF NOT EXISTS idx_products_category_id ON products(category_id);
+CREATE INDEX IF NOT EXISTS idx_products_sub_category ON products(sub_category);
+CREATE INDEX IF NOT EXISTS idx_products_cat_sub_id ON products(category_id, sub_category, product_id);
+CREATE INDEX IF NOT EXISTS idx_products_price_id ON products(price, product_id);
+CREATE INDEX IF NOT EXISTS idx_products_in_stock ON products(product_id) WHERE stock_quantity > 0;
+CREATE INDEX IF NOT EXISTS idx_products_name_trgm ON products USING gin (product_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_product_images_product_id ON product_images(product_id) INCLUDE (image_url);
+CREATE INDEX IF NOT EXISTS idx_cart_items_user_id ON cart_items(user_id);
+CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
+
+-- =============================================================================
+-- DATA API ROLE GRANTS
+-- =============================================================================
+GRANT USAGE ON SCHEMA public TO anon, authenticated;
+GRANT SELECT ON categories, products, product_images TO anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON cart_items, orders, order_items TO anon, authenticated;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated;
+
+-- =============================================================================
 -- ROW LEVEL SECURITY (RLS) POLICIES
 -- =============================================================================
 
@@ -76,27 +99,31 @@ ALTER TABLE order_items ENABLE ROW LEVEL SECURITY;
 
 -- Allow public read access to categories, products, and images
 CREATE POLICY "Public categories are viewable by everyone" ON categories
-    FOR SELECT USING (true);
+    FOR SELECT TO anon, authenticated USING (true);
 
 CREATE POLICY "Public products are viewable by everyone" ON products
-    FOR SELECT USING (true);
+    FOR SELECT TO anon, authenticated USING (true);
 
 CREATE POLICY "Public product images are viewable by everyone" ON product_images
-    FOR SELECT USING (true);
+    FOR SELECT TO anon, authenticated USING (true);
 
 -- Allow authenticated users or guests to manage cart
 CREATE POLICY "Users can manage their own cart items" ON cart_items
-    FOR ALL USING (auth.uid() = user_id OR auth.uid() IS NULL);
+    FOR ALL TO anon, authenticated
+    USING ((select auth.uid()) = user_id OR (select auth.uid()) IS NULL)
+    WITH CHECK ((select auth.uid()) = user_id OR (select auth.uid()) IS NULL);
 
 -- Allow authenticated users to view/create their orders
 CREATE POLICY "Users can view their own orders" ON orders
-    FOR SELECT USING (auth.uid() = user_id OR auth.uid() IS NULL);
+    FOR SELECT TO anon, authenticated
+    USING ((select auth.uid()) = user_id OR (select auth.uid()) IS NULL);
 
 CREATE POLICY "Users can insert their own orders" ON orders
-    FOR INSERT WITH CHECK (true);
+    FOR INSERT TO anon, authenticated
+    WITH CHECK ((select auth.uid()) = user_id OR (select auth.uid()) IS NULL);
 
 CREATE POLICY "Users can view their order items" ON order_items
-    FOR SELECT USING (true);
+    FOR SELECT TO anon, authenticated USING (true);
 
 CREATE POLICY "Users can insert order items" ON order_items
-    FOR INSERT WITH CHECK (true);
+    FOR INSERT TO anon, authenticated WITH CHECK (true);

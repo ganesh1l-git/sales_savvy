@@ -1,98 +1,136 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { productService } from '../services/productService';
+import { DEFAULT_CATEGORIES } from '../data/defaultCategories';
 import { ProductCard } from '../components/ProductCard';
 import { CategoryHeaderBar } from '../components/CategoryHeaderBar';
-import { Search, X, SlidersHorizontal, Tag } from 'lucide-react';
+import { Search, X, SlidersHorizontal, ChevronLeft, ChevronRight } from 'lucide-react';
+
+const CATALOG_PAGE_SIZE = 24;
 
 export const ProductListPage = () => {
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [searchParams] = useSearchParams();
   const initialSearch = searchParams.get('search') || '';
   const initialCategory = searchParams.get('category') || 'all';
   const initialSubCategory = searchParams.get('subCategory') || null;
 
-  const [categories, setCategories] = useState([]);
+  const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
   const [products, setProducts] = useState([]);
+  const [totalElements, setTotalElements] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const [page, setPage] = useState(0);
+
   const [searchTerm, setSearchTerm] = useState(initialSearch);
+  const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
   const [selectedCategoryName, setSelectedCategoryName] = useState(initialCategory);
   const [selectedSubCategory, setSelectedSubCategory] = useState(initialSubCategory);
   const [sortBy, setSortBy] = useState('newest');
   const [inStockOnly, setInStockOnly] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  // Fetch Categories on mount
+  // Sync URL query changes (e.g., navbar search)
   useEffect(() => {
-    const fetchCats = async () => {
-      try {
-        const cats = await productService.getCategories();
-        setCategories(cats);
-      } catch (err) {
+    const urlSearch = searchParams.get('search') || '';
+    setSearchTerm(urlSearch);
+    setDebouncedSearch(urlSearch);
+    setPage(0);
+  }, [searchParams]);
+
+  // Fetch Categories once
+  useEffect(() => {
+    let active = true;
+    productService.getCategories()
+      .then((cats) => {
+        if (active && Array.isArray(cats) && cats.length > 0) {
+          setCategories(cats);
+        }
+      })
+      .catch((err) => {
         console.error('Error fetching categories:', err);
-      }
+      });
+    return () => {
+      active = false;
     };
-    fetchCats();
   }, []);
 
-  // Fetch Products whenever filters change
+  // Debounce typed search input without delaying initial mount
   useEffect(() => {
+    if (searchTerm === debouncedSearch) return undefined;
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+      setPage(0);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchTerm, debouncedSearch]);
+
+  // Primitive categoryId prevents redundant fetches when categories load
+  const selectedCategoryId = useMemo(() => {
+    if (!selectedCategoryName || selectedCategoryName === 'all') return null;
+    const match = categories.find(
+      (c) => c.categoryName.toLowerCase() === selectedCategoryName.toLowerCase()
+    );
+    return match ? match.categoryId : null;
+  }, [selectedCategoryName, categories]);
+
+  // Fetch paginated products from Supabase/API whenever filters or page change
+  useEffect(() => {
+    let active = true;
     const fetchProducts = async () => {
       try {
         setLoading(true);
-        let categoryId = null;
-        if (selectedCategoryName && selectedCategoryName !== 'all') {
-          const match = categories.find(
-            (c) => c.categoryName.toLowerCase() === selectedCategoryName.toLowerCase()
-          );
-          if (match) {
-            categoryId = match.categoryId;
-          }
-        }
+        const pageData = await productService.getProductsPage({
+          page,
+          size: CATALOG_PAGE_SIZE,
+          categoryId: selectedCategoryId,
+          subCategory: selectedSubCategory,
+          search: debouncedSearch,
+          inStockOnly,
+          sortBy,
+        });
 
-        const data = await productService.getAllProducts(categoryId, selectedSubCategory, searchTerm);
-        setProducts(data);
+        if (!active) return;
+        setProducts(pageData.content || []);
+        setTotalElements(pageData.totalElements ?? (pageData.content || []).length);
+        setTotalPages(pageData.totalPages || 1);
       } catch (err) {
         console.error('Error fetching products:', err);
       } finally {
-        setLoading(false);
+        if (active) {
+          setLoading(false);
+        }
       }
     };
 
-    const timer = setTimeout(() => {
-      fetchProducts();
-    }, 200);
+    fetchProducts();
+    return () => {
+      active = false;
+    };
+  }, [selectedCategoryId, selectedSubCategory, debouncedSearch, inStockOnly, sortBy, page]);
 
-    return () => clearTimeout(timer);
-  }, [selectedCategoryName, selectedSubCategory, searchTerm, categories]);
+  const handleCategoryChange = (catName) => {
+    setSelectedCategoryName(catName);
+    setSelectedSubCategory(null);
+    setPage(0);
+  };
 
-  // Client-side sorting and stock filtering
-  const filteredProducts = products
-    .filter((p) => {
-      if (!inStockOnly) return true;
-      const stock = p.stock !== undefined ? p.stock : (p.stockQuantity !== undefined ? p.stockQuantity : 10);
-      return stock > 0;
-    })
-    .sort((a, b) => {
-      if (sortBy === 'price-low') return Number(a.price) - Number(b.price);
-      if (sortBy === 'price-high') return Number(b.price) - Number(a.price);
-      if (sortBy === 'name') {
-        const nameA = a.name || a.productName || '';
-        const nameB = b.name || b.productName || '';
-        return nameA.localeCompare(nameB);
-      }
-      return (Number(b.productId) || 0) - (Number(a.productId) || 0);
-    });
+  const handleSubCategoryChange = (subCat) => {
+    setSelectedSubCategory(subCat);
+    setPage(0);
+  };
+
+  const handlePageChange = (nextPage) => {
+    setPage(nextPage);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
     <div style={{ minHeight: '85vh', paddingBottom: '60px' }}>
-      {/* 1. Category Bar & Subcategories at top (Matches Image 1, 2, and 3) */}
+      {/* 1. Category Bar & Subcategories at top */}
       <CategoryHeaderBar
         selectedCategory={selectedCategoryName}
-        onSelectCategory={(catName) => {
-          setSelectedCategoryName(catName);
-          setSelectedSubCategory(null);
-        }}
+        onSelectCategory={handleCategoryChange}
         selectedSubCategory={selectedSubCategory}
-        onSelectSubCategory={(subCat) => setSelectedSubCategory(subCat)}
+        onSelectSubCategory={handleSubCategoryChange}
       />
 
       <div className="container" style={{ padding: '36px 20px' }}>
@@ -101,7 +139,7 @@ export const ProductListPage = () => {
             Product Catalog
           </h1>
           <p style={{ color: 'var(--text-muted)', fontSize: '0.92rem' }}>
-            Showing {filteredProducts.length} verified SMB inventory products
+            Showing {products.length} of {totalElements} verified SMB inventory products
             {selectedSubCategory && <strong> in {selectedSubCategory}</strong>}
           </p>
         </div>
@@ -128,7 +166,11 @@ export const ProductListPage = () => {
                 />
                 {searchTerm && (
                   <button
-                    onClick={() => setSearchTerm('')}
+                    onClick={() => {
+                      setSearchTerm('');
+                      setDebouncedSearch('');
+                      setPage(0);
+                    }}
                     style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)', background: 'none', border: 'none', cursor: 'pointer' }}
                   >
                     <X size={14} />
@@ -142,10 +184,7 @@ export const ProductListPage = () => {
               <label className="form-label" style={{ fontSize: '0.8rem' }}>Department</label>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 <button
-                  onClick={() => {
-                    setSelectedCategoryName('all');
-                    setSelectedSubCategory(null);
-                  }}
+                  onClick={() => handleCategoryChange('all')}
                   style={{
                     textAlign: 'left',
                     padding: '8px 12px',
@@ -164,10 +203,7 @@ export const ProductListPage = () => {
                 {categories.map((c) => (
                   <button
                     key={c.categoryId}
-                    onClick={() => {
-                      setSelectedCategoryName(c.categoryName);
-                      setSelectedSubCategory(null);
-                    }}
+                    onClick={() => handleCategoryChange(c.categoryName)}
                     style={{
                       textAlign: 'left',
                       padding: '8px 12px',
@@ -192,7 +228,10 @@ export const ProductListPage = () => {
                 <input
                   type="checkbox"
                   checked={inStockOnly}
-                  onChange={(e) => setInStockOnly(e.target.checked)}
+                  onChange={(e) => {
+                    setInStockOnly(e.target.checked);
+                    setPage(0);
+                  }}
                 />
                 In Stock Only
               </label>
@@ -218,7 +257,7 @@ export const ProductListPage = () => {
                 }}>
                   <span>{selectedSubCategory}</span>
                   <button
-                    onClick={() => setSelectedSubCategory(null)}
+                    onClick={() => handleSubCategoryChange(null)}
                     style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--primary)' }}
                   >
                     ✕
@@ -242,14 +281,17 @@ export const ProductListPage = () => {
               border: '1px solid var(--border-color)'
             }}>
               <span style={{ fontSize: '0.88rem', color: 'var(--text-muted)' }}>
-                Showing <strong>{filteredProducts.length}</strong> items
+                Showing <strong>{products.length}</strong> of <strong>{totalElements}</strong> items
               </span>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                 <label style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-muted)' }}>Sort by:</label>
                 <select
                   value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value)}
+                  onChange={(e) => {
+                    setSortBy(e.target.value);
+                    setPage(0);
+                  }}
                   style={{
                     padding: '6px 12px',
                     borderRadius: 'var(--radius-sm)',
@@ -259,6 +301,7 @@ export const ProductListPage = () => {
                   }}
                 >
                   <option value="newest">Newest Arrivals</option>
+                  <option value="featured">Featured First</option>
                   <option value="price-low">Price: Low to High</option>
                   <option value="price-high">Price: High to Low</option>
                   <option value="name">Product Name (A-Z)</option>
@@ -271,7 +314,7 @@ export const ProductListPage = () => {
               <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '300px' }}>
                 <div className="spinner"></div>
               </div>
-            ) : filteredProducts.length === 0 ? (
+            ) : products.length === 0 ? (
               <div className="card" style={{ textAlign: 'center', padding: '60px 20px' }}>
                 <p style={{ color: 'var(--text-muted)', fontSize: '1.1rem' }}>No products match your filter criteria.</p>
                 <button
@@ -279,7 +322,9 @@ export const ProductListPage = () => {
                     setSelectedCategoryName('all');
                     setSelectedSubCategory(null);
                     setSearchTerm('');
+                    setDebouncedSearch('');
                     setInStockOnly(false);
+                    setPage(0);
                   }}
                   className="btn btn-primary btn-sm"
                   style={{ marginTop: '14px' }}
@@ -288,11 +333,41 @@ export const ProductListPage = () => {
                 </button>
               </div>
             ) : (
-              <div className="grid-cols-3">
-                {filteredProducts.map((p) => (
-                  <ProductCard key={p.productId} product={p} />
-                ))}
-              </div>
+              <>
+                <div className="grid-cols-3">
+                  {products.map((p) => (
+                    <ProductCard key={p.productId} product={p} />
+                  ))}
+                </div>
+
+                {totalPages > 1 && (
+                  <div style={{
+                    display: 'flex',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    gap: '12px',
+                    marginTop: '36px'
+                  }}>
+                    <button
+                      onClick={() => handlePageChange(page - 1)}
+                      disabled={page === 0}
+                      className="btn btn-secondary btn-sm"
+                    >
+                      <ChevronLeft size={16} /> Previous
+                    </button>
+                    <span style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-main)' }}>
+                      Page {page + 1} of {totalPages}
+                    </span>
+                    <button
+                      onClick={() => handlePageChange(page + 1)}
+                      disabled={page + 1 >= totalPages}
+                      className="btn btn-secondary btn-sm"
+                    >
+                      Next <ChevronRight size={16} />
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </main>
         </div>

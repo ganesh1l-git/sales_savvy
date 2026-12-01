@@ -127,7 +127,7 @@ export const ProductDetailsPage = () => {
     try {
       setAdding(true);
       setErrorMsg('');
-      await addToCart(product.productId, quantity);
+      await addToCart(product.productId, quantity, product);
       setAdded(true);
       setTimeout(() => setAdded(false), 2000);
     } catch (err) {
@@ -143,7 +143,7 @@ export const ProductDetailsPage = () => {
       return;
     }
     try {
-      await addToCart(product.productId, quantity);
+      await addToCart(product.productId, quantity, product);
       navigate('/checkout');
     } catch (err) {
       setErrorMsg(err.message || 'Could not proceed to checkout');

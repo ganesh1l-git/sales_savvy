@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { authService } from '../services/authService';
 
@@ -13,29 +13,38 @@ export const AuthProvider = ({ children }) => {
 
   // Restore authenticated session on initial app load
   useEffect(() => {
+    let active = true;
     const checkAuth = async () => {
       try {
         const userData = await authService.getCurrentUser();
-        setUser(userData);
-        setRole(userData.role);
+        if (active) {
+          setUser(userData);
+          setRole(userData.role);
+        }
       } catch (err) {
-        setUser(null);
-        setRole(null);
+        if (active) {
+          setUser(null);
+          setRole(null);
+        }
       } finally {
-        setLoading(false);
+        if (active) {
+          setLoading(false);
+        }
       }
     };
     checkAuth();
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const login = async (username, password) => {
+  const login = useCallback(async (username, password) => {
     setError(null);
     try {
       const data = await authService.login({ username, password });
       setUser({ username: data.username, role: data.role, userId: data.userId });
       setRole(data.role);
 
-      // Section 6: React redirects according to role
       if (data.role === 'ADMIN') {
         navigate('/adminhome');
       } else {
@@ -46,9 +55,9 @@ export const AuthProvider = ({ children }) => {
       setError(err.message || 'Login failed');
       throw err;
     }
-  };
+  }, [navigate]);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     try {
       await authService.logout();
     } catch (err) {
@@ -58,9 +67,9 @@ export const AuthProvider = ({ children }) => {
       setRole(null);
       navigate('/login');
     }
-  };
+  }, [navigate]);
 
-  const register = async (userData) => {
+  const register = useCallback(async (userData) => {
     setError(null);
     try {
       const response = await authService.register(userData);
@@ -69,9 +78,9 @@ export const AuthProvider = ({ children }) => {
       setError(err.message || 'Registration failed');
       throw err;
     }
-  };
+  }, []);
 
-  const value = {
+  const value = useMemo(() => ({
     user,
     role,
     loading,
@@ -83,7 +92,7 @@ export const AuthProvider = ({ children }) => {
     logout,
     register,
     setUser,
-  };
+  }), [user, role, loading, error, login, logout, register]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };

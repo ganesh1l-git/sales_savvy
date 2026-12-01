@@ -1,5 +1,4 @@
-import api from './api';
-import { DEFAULT_PRODUCTS } from '../data/productCatalog';
+import api, { shouldTryBackendApi } from './api';
 
 const CART_KEY = 'sales_savvy_cart';
 
@@ -22,112 +21,156 @@ const saveLocalCart = (cart) => {
   return cart;
 };
 
+const recalculateTotals = (cart) => {
+  cart.subtotal = cart.items.reduce((sum, item) => sum + (Number(item.subtotal ?? item.itemTotal) || 0), 0);
+  cart.itemCount = cart.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+  return cart;
+};
+
+const resolveFallbackProduct = async (productId, productData) => {
+  if (productData && typeof productData === 'object') {
+    return productData;
+  }
+  try {
+    const { DEFAULT_PRODUCTS } = await import('../data/productCatalog');
+    const found = DEFAULT_PRODUCTS.find((p) => Number(p.productId) === Number(productId));
+    if (found) return found;
+  } catch (e) {}
+
+  return {
+    productId: Number(productId),
+    productName: 'Product ' + productId,
+    price: 999,
+    stock: 10,
+    images: [],
+  };
+};
+
 export const cartService = {
   getCart: async () => {
-    try {
-      const response = await api.get('/cart');
-      if (response.data && Array.isArray(response.data.items)) {
-        return response.data;
+    if (shouldTryBackendApi()) {
+      try {
+        const response = await api.get('/cart');
+        if (response.data && Array.isArray(response.data.items)) {
+          return response.data;
+        }
+      } catch (err) {
+        // API not available, use local cart
       }
-    } catch (err) {
-      // API not available, use local cart
     }
     return getLocalCart();
   },
 
-  addToCart: async (productId, quantity = 1) => {
-    try {
-      const response = await api.post('/cart/items', { productId, quantity });
-      if (response.data && Array.isArray(response.data.items)) {
-        return response.data;
+  addToCart: async (productId, quantity = 1, productData = null) => {
+    if (shouldTryBackendApi()) {
+      try {
+        const response = await api.post('/cart/items', { productId, quantity });
+        if (response.data && Array.isArray(response.data.items)) {
+          return response.data;
+        }
+      } catch (err) {
+        // Fallback to local cart
       }
-    } catch (err) {
-      // Fallback to local cart
     }
 
     const current = getLocalCart();
-    const product = DEFAULT_PRODUCTS.find((p) => p.productId === Number(productId)) || {
-      productId: Number(productId),
-      productName: 'Product ' + productId,
-      price: 999,
-      images: [],
-    };
+    const product = await resolveFallbackProduct(productId, productData);
+    const unitPrice = Number(product.price) || 0;
+    const availableStock = product.stock !== undefined
+      ? Number(product.stock)
+      : (product.stockQuantity !== undefined ? Number(product.stockQuantity) : 10);
 
     const existingIndex = current.items.findIndex(
-      (item) => item.product?.productId === Number(productId)
+      (item) => Number(item.productId || item.product?.productId) === Number(productId)
     );
 
     if (existingIndex > -1) {
-      current.items[existingIndex].quantity += quantity;
-      current.items[existingIndex].itemTotal =
-        current.items[existingIndex].quantity * current.items[existingIndex].product.price;
+      const existing = current.items[existingIndex];
+      existing.quantity += quantity;
+      const lineTotal = existing.quantity * Number(existing.price ?? existing.product?.price ?? unitPrice);
+      existing.subtotal = lineTotal;
+      existing.itemTotal = lineTotal;
     } else {
+      const itemId = Date.now() + Math.floor(Math.random() * 1000);
+      const lineTotal = unitPrice * quantity;
       current.items.push({
-        cartItemId: Date.now() + Math.floor(Math.random() * 1000),
-        product: product,
-        quantity: quantity,
-        itemTotal: product.price * quantity,
+        id: itemId,
+        cartItemId: itemId,
+        productId: Number(productId),
+        productName: product.name || product.productName,
+        imageUrl: product.imageUrl || product.imageUrls?.[0] || product.images?.[0]?.imageUrl,
+        price: unitPrice,
+        availableStock,
+        product,
+        quantity,
+        subtotal: lineTotal,
+        itemTotal: lineTotal,
       });
     }
 
-    current.subtotal = current.items.reduce((sum, item) => sum + (item.itemTotal || 0), 0);
-    current.itemCount = current.items.reduce((sum, item) => sum + item.quantity, 0);
-
-    return saveLocalCart(current);
+    return saveLocalCart(recalculateTotals(current));
   },
 
   updateQuantity: async (itemId, quantity) => {
-    try {
-      const response = await api.put(`/cart/items/${itemId}`, { quantity });
-      if (response.data && Array.isArray(response.data.items)) {
-        return response.data;
+    if (shouldTryBackendApi()) {
+      try {
+        const response = await api.put(`/cart/items/${itemId}`, { quantity });
+        if (response.data && Array.isArray(response.data.items)) {
+          return response.data;
+        }
+      } catch (err) {
+        // Fallback
       }
-    } catch (err) {
-      // Fallback
     }
 
     const current = getLocalCart();
-    const index = current.items.findIndex((item) => String(item.cartItemId) === String(itemId));
+    const index = current.items.findIndex(
+      (item) => String(item.id || item.cartItemId) === String(itemId)
+    );
 
     if (index > -1) {
       if (quantity <= 0) {
         current.items.splice(index, 1);
       } else {
-        current.items[index].quantity = quantity;
-        current.items[index].itemTotal = current.items[index].quantity * current.items[index].product.price;
+        const target = current.items[index];
+        target.quantity = quantity;
+        const unitPrice = Number(target.price ?? target.product?.price ?? 0);
+        target.subtotal = quantity * unitPrice;
+        target.itemTotal = quantity * unitPrice;
       }
     }
 
-    current.subtotal = current.items.reduce((sum, item) => sum + (item.itemTotal || 0), 0);
-    current.itemCount = current.items.reduce((sum, item) => sum + item.quantity, 0);
-
-    return saveLocalCart(current);
+    return saveLocalCart(recalculateTotals(current));
   },
 
   removeItem: async (itemId) => {
-    try {
-      const response = await api.delete(`/cart/items/${itemId}`);
-      if (response.data && Array.isArray(response.data.items)) {
-        return response.data;
+    if (shouldTryBackendApi()) {
+      try {
+        const response = await api.delete(`/cart/items/${itemId}`);
+        if (response.data && Array.isArray(response.data.items)) {
+          return response.data;
+        }
+      } catch (err) {
+        // Fallback
       }
-    } catch (err) {
-      // Fallback
     }
 
     const current = getLocalCart();
-    current.items = current.items.filter((item) => String(item.cartItemId) !== String(itemId));
-    current.subtotal = current.items.reduce((sum, item) => sum + (item.itemTotal || 0), 0);
-    current.itemCount = current.items.reduce((sum, item) => sum + item.quantity, 0);
+    current.items = current.items.filter(
+      (item) => String(item.id || item.cartItemId) !== String(itemId)
+    );
 
-    return saveLocalCart(current);
+    return saveLocalCart(recalculateTotals(current));
   },
 
   clearCart: async () => {
-    try {
-      const response = await api.delete('/cart');
-      if (response.data) return response.data;
-    } catch (err) {
-      // Fallback
+    if (shouldTryBackendApi()) {
+      try {
+        const response = await api.delete('/cart');
+        if (response.data) return response.data;
+      } catch (err) {
+        // Fallback
+      }
     }
 
     const empty = { items: [], subtotal: 0, itemCount: 0 };

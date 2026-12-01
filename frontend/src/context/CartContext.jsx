@@ -1,15 +1,15 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { cartService } from '../services/cartService';
 import { useAuth } from './AuthContext';
 
 const CartContext = createContext(null);
 
 export const CartProvider = ({ children }) => {
-  const { isAuthenticated, isCustomer } = useAuth();
+  const { isAuthenticated } = useAuth();
   const [cart, setCart] = useState({ items: [], subtotal: 0, itemCount: 0 });
   const [loading, setLoading] = useState(false);
 
-  const fetchCart = async () => {
+  const fetchCart = useCallback(async () => {
     if (!isAuthenticated) {
       setCart({ items: [], subtotal: 0, itemCount: 0 });
       return;
@@ -23,52 +23,36 @@ export const CartProvider = ({ children }) => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [isAuthenticated]);
 
   useEffect(() => {
     fetchCart();
-  }, [isAuthenticated]);
+  }, [fetchCart]);
 
-  const addToCart = async (productId, quantity = 1) => {
-    try {
-      const data = await cartService.addToCart(productId, quantity);
-      setCart(data);
-      return data;
-    } catch (err) {
-      throw err;
-    }
-  };
+  const addToCart = useCallback(async (productId, quantity = 1, productData = null) => {
+    const data = await cartService.addToCart(productId, quantity, productData);
+    setCart(data);
+    return data;
+  }, []);
 
-  const updateQuantity = async (itemId, quantity) => {
-    try {
-      const data = await cartService.updateQuantity(itemId, quantity);
-      setCart(data);
-      return data;
-    } catch (err) {
-      throw err;
-    }
-  };
+  const updateQuantity = useCallback(async (itemId, quantity) => {
+    const data = await cartService.updateQuantity(itemId, quantity);
+    setCart(data);
+    return data;
+  }, []);
 
-  const removeItem = async (itemId) => {
-    try {
-      const data = await cartService.removeItem(itemId);
-      setCart(data);
-      return data;
-    } catch (err) {
-      throw err;
-    }
-  };
+  const removeItem = useCallback(async (itemId) => {
+    const data = await cartService.removeItem(itemId);
+    setCart(data);
+    return data;
+  }, []);
 
-  const clearCart = async () => {
-    try {
-      await cartService.clearCart();
-      setCart({ items: [], subtotal: 0, itemCount: 0 });
-    } catch (err) {
-      throw err;
-    }
-  };
+  const clearCart = useCallback(async () => {
+    await cartService.clearCart();
+    setCart({ items: [], subtotal: 0, itemCount: 0 });
+  }, []);
 
-  const value = {
+  const value = useMemo(() => ({
     cart,
     itemCount: cart.itemCount || 0,
     subtotal: cart.subtotal || 0,
@@ -78,7 +62,7 @@ export const CartProvider = ({ children }) => {
     removeItem,
     clearCart,
     refreshCart: fetchCart,
-  };
+  }), [cart, loading, addToCart, updateQuantity, removeItem, clearCart, fetchCart]);
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 };

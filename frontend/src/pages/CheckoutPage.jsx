@@ -1,9 +1,27 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
 import { paymentService } from '../services/paymentService';
 import { ShieldCheck, CreditCard, ArrowLeft, AlertCircle, CheckCircle, Truck } from 'lucide-react';
+
+let razorpayScriptPromise = null;
+
+const loadRazorpaySdk = () => {
+  if (typeof window === 'undefined') return Promise.resolve(false);
+  if (window.Razorpay) return Promise.resolve(true);
+  if (razorpayScriptPromise) return razorpayScriptPromise;
+
+  razorpayScriptPromise = new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(Boolean(window.Razorpay));
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+  return razorpayScriptPromise;
+};
 
 export const CheckoutPage = () => {
   const location = useLocation();
@@ -15,6 +33,10 @@ export const CheckoutPage = () => {
   const [shippingAddress, setShippingAddress] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+
+  useEffect(() => {
+    loadRazorpaySdk();
+  }, []);
 
   const shippingCost = shippingOption === 'EXPRESS' ? 120 : 50;
   const grandTotal = Number(cart.subtotal || 0) + shippingCost;
@@ -38,8 +60,9 @@ export const CheckoutPage = () => {
         customerEmail: user?.email || 'customer@sales-savvy.com'
       });
 
-      // 2. Open Razorpay Checkout or fallback test mode
-      if (window.Razorpay) {
+      // 2. Ensure Razorpay Checkout SDK is ready or fallback to test mode
+      const sdkLoaded = await loadRazorpaySdk();
+      if (sdkLoaded && window.Razorpay) {
         const options = {
           key: paymentOrder.keyId,
           amount: paymentOrder.amountInPaise,

@@ -9,6 +9,7 @@
 
 -- Enable required extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS "pg_trgm";
 
 -- 1. DROP EXISTING TABLES IF ANY (Clean Slate)
 DROP TABLE IF EXISTS order_items CASCADE;
@@ -73,9 +74,13 @@ CREATE TABLE order_items (
 -- 3. INDEXES FOR PERFORMANCE
 CREATE INDEX IF NOT EXISTS idx_products_category_id ON products(category_id);
 CREATE INDEX IF NOT EXISTS idx_products_sub_category ON products(sub_category);
-CREATE INDEX IF NOT EXISTS idx_product_images_product_id ON product_images(product_id);
+CREATE INDEX IF NOT EXISTS idx_products_cat_sub_id ON products(category_id, sub_category, product_id);
+CREATE INDEX IF NOT EXISTS idx_products_price_id ON products(price, product_id);
+CREATE INDEX IF NOT EXISTS idx_products_in_stock ON products(product_id) WHERE stock_quantity > 0;
+CREATE INDEX IF NOT EXISTS idx_products_name_trgm ON products USING gin (product_name gin_trgm_ops);
+CREATE INDEX IF NOT EXISTS idx_product_images_product_id ON product_images(product_id) INCLUDE (image_url);
 CREATE INDEX IF NOT EXISTS idx_cart_items_user_id ON cart_items(user_id);
-CREATE INDEX IF NOT EXISTS idx_orders_user_id ON orders(user_id);
+CREATE INDEX IF NOT EXISTS idx_orders_user_created ON orders(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
 
 -- 4. GRANT PERMISSIONS TO POSTGREST ROLES

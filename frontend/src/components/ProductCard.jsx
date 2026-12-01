@@ -1,15 +1,18 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, memo } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { ShoppingCart, Check, AlertCircle } from 'lucide-react';
 import { useCart } from '../context/CartContext';
 import { useAuth } from '../context/AuthContext';
+import { PLACEHOLDER_PRODUCT_IMAGE } from '../services/productService';
 
-export const ProductCard = ({ product }) => {
+export const ProductCard = memo(({ product }) => {
   const { addToCart } = useCart();
   const { isAuthenticated, isAdmin } = useAuth();
+  const navigate = useNavigate();
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [imgFailed, setImgFailed] = useState(false);
 
   const displayName = product.name || product.productName || `Product #${product.productId || ''}`;
   const displayCategory = product.categoryName || product.category?.categoryName || 'General';
@@ -18,24 +21,26 @@ export const ProductCard = ({ product }) => {
     : (product.stockQuantity !== undefined ? Number(product.stockQuantity) : 10);
   const isOutOfStock = displayStock <= 0;
 
-  const imageUrl = (Array.isArray(product.imageUrls) && product.imageUrls.length > 0 && product.imageUrls[0])
+  const rawImageUrl = (Array.isArray(product.imageUrls) && product.imageUrls.length > 0 && product.imageUrls[0])
     || (Array.isArray(product.images) && product.images.length > 0 && (product.images[0].imageUrl || product.images[0].image_url || (typeof product.images[0] === 'string' ? product.images[0] : null)))
     || product.imageUrl
-    || 'https://images.unsplash.com/photo-1526170375885-4d8ecf77b99f?w=800&auto=format&fit=crop&q=80';
+    || PLACEHOLDER_PRODUCT_IMAGE;
+
+  const imageUrl = imgFailed ? PLACEHOLDER_PRODUCT_IMAGE : rawImageUrl;
 
   const handleAddToCart = async (e) => {
     e.preventDefault();
     e.stopPropagation();
 
     if (!isAuthenticated) {
-      window.location.href = '/login';
+      navigate('/login');
       return;
     }
 
     try {
       setAdding(true);
       setErrorMsg('');
-      await addToCart(product.productId, 1);
+      await addToCart(product.productId, 1, product);
       setAdded(true);
       setTimeout(() => setAdded(false), 1500);
     } catch (err) {
@@ -55,6 +60,10 @@ export const ProductCard = ({ product }) => {
             alt={displayName}
             className="product-image"
             loading="lazy"
+            decoding="async"
+            onError={() => {
+              if (!imgFailed) setImgFailed(true);
+            }}
           />
         </div>
       </Link>
@@ -70,14 +79,14 @@ export const ProductCard = ({ product }) => {
             </span>
           )}
         </div>
-        
+
         <Link to={`/products/${product.productId}`}>
           <h3 className="product-title" title={displayName} style={{ fontSize: '0.9rem', fontWeight: 600, color: '#212121', marginBottom: '6px', lineHeight: 1.3 }}>
             {displayName}
           </h3>
         </Link>
 
-        {/* Rating badge like Flipkart */}
+        {/* Rating badge */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
           <span style={{
             background: '#388e3c',
@@ -93,7 +102,7 @@ export const ProductCard = ({ product }) => {
             4.2 ★
           </span>
           <span style={{ fontSize: '0.78rem', color: '#878787' }}>
-            ({Math.floor(100 + (product.productId * 47) % 800)})
+            ({Math.floor(100 + ((Number(product.productId) || 1) * 47) % 800)})
           </span>
         </div>
 
@@ -149,4 +158,4 @@ export const ProductCard = ({ product }) => {
       </div>
     </div>
   );
-};
+});
